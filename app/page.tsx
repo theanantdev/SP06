@@ -1,11 +1,72 @@
 import fs from 'fs'
 import path from 'path'
 import React from 'react'
+import katex from 'katex'
+import 'katex/dist/katex.min.css'
 
-function renderInline(text: string) {
+function formatTextSegment(text: string) {
   return text
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+}
+
+function renderInline(text: string) {
+  const parts: string[] = []
+  let buffer = ''
+  let i = 0
+
+  const flushBuffer = () => {
+    if (buffer) {
+      parts.push(formatTextSegment(buffer))
+      buffer = ''
+    }
+  }
+
+  while (i < text.length) {
+    const char = text[i]
+    const nextChar = i + 1 < text.length ? text[i + 1] : ''
+
+    if (char === '\\') {
+      buffer += char
+      if (nextChar) {
+        buffer += nextChar
+        i += 2
+        continue
+      }
+    }
+
+    if (char === '$' && nextChar !== '$') {
+      let j = i + 1
+      let found = false
+
+      while (j < text.length) {
+        if (text[j] === '$' && text[j - 1] !== '\\') {
+          found = true
+          break
+        }
+        j += 1
+      }
+
+      if (found) {
+        const math = text.slice(i + 1, j)
+        flushBuffer()
+        parts.push(
+          katex.renderToString(math, {
+            displayMode: false,
+            throwOnError: false,
+          }),
+        )
+        i = j + 1
+        continue
+      }
+    }
+
+    buffer += char
+    i += 1
+  }
+
+  flushBuffer()
+  return parts.join('')
 }
 
 function MarkdownDocument({ content }: { content: string }) {
@@ -61,6 +122,28 @@ function MarkdownDocument({ content }: { content: string }) {
       continue
     }
 
+    if (line.startsWith('```')) {
+      const language = line.slice(3).trim()
+      const codeLines: string[] = []
+      i += 1
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i])
+        i += 1
+      }
+      i += 1
+      nodes.push(
+        <pre key={`code-${i}`} className="my-4 overflow-x-auto rounded-xl bg-slate-900 p-4 text-sm text-slate-100">
+          {language ? (
+            <div className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-slate-400">
+              {language}
+            </div>
+          ) : null}
+          <code className="whitespace-pre">{codeLines.join('\n')}</code>
+        </pre>,
+      )
+      continue
+    }
+
     if (/^\s*[-*]\s+/.test(line)) {
       const items: string[] = []
       while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
@@ -101,17 +184,33 @@ function MarkdownDocument({ content }: { content: string }) {
         i += 1
       }
       i += 1
+      const mathBlock = math.join('\n')
       nodes.push(
-        <pre key={`math-${i}`} className="my-4 whitespace-pre-wrap font-mono text-sm text-slate-700">
-          {math.join('\n')}
-        </pre>,
+        <div
+          key={`math-${i}`}
+          className="my-4 overflow-x-auto"
+          dangerouslySetInnerHTML={{
+            __html: katex.renderToString(mathBlock, {
+              displayMode: true,
+              throwOnError: false,
+            }),
+          }}
+        />,
       )
       continue
     }
 
     const paragraph: string[] = [line.trim()]
     i += 1
-    while (i < lines.length && lines[i].trim() && !/^#{1,4}\s+/.test(lines[i]) && !/^\s*[-*]\s+/.test(lines[i]) && !/^\d+\.\s+/.test(lines[i]) && !lines[i].trim().startsWith('$$')) {
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^#{1,4}\s+/.test(lines[i]) &&
+      !/^\s*[-*]\s+/.test(lines[i]) &&
+      !/^\d+\.\s+/.test(lines[i]) &&
+      !lines[i].trim().startsWith('$$') &&
+      !lines[i].trim().startsWith('```')
+    ) {
       paragraph.push(lines[i].trim())
       i += 1
     }
