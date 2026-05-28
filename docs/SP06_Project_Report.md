@@ -1,27 +1,31 @@
-# Resistor Vision: AI-Assisted Resistor Value Estimation
+# Resistor Value Detection Using DSP and Deep Learning
 
-**A Signal-Processing-focused report on image filtering, model training, and Gemini integration**
+**A signal-processing focused report on color band estimation, model inference, and AI fallback**
 
-**Project Code:** SP06  
-**Author:** [Your Full Name]  
-**Roll Number:** [Your Roll No.]  
-**Submission Date:** [DD-MM-YYYY]  
-**Instructor:** [Instructor Name]
+**Project Code:** SP06
+
+**Author:** Anant Kumar
+
+**Roll Number:** 23f3000375
+
+**Submission Date:** 28-05-2026
+
+**Instructor:** Vishal
 
 ## Abstract
-This report focuses on the signal-processing concepts, model training pipeline, and Gemini integration used in Resistor Vision. The project solves resistor color decoding with three workflows: manual calculator, live camera scan, and AI-assisted interpretation. The report explains the image filtering steps, dataset preparation, model training strategy, and the role of Gemini as a semantic fallback when classical and model-based analysis is uncertain.
+Reading resistor values from color bands is a common task in electronics, but manual reading is slow and error-prone. This project builds a web-based system that reads resistor values from images using deep learning and DSP preprocessing. The pipeline detects the resistor, localizes color bands, normalizes lighting, estimates band colors in LAB space, and computes the resistance value with tolerance. A live-scan route supports real-time camera input, and an AI route uses Gemini for difficult images. The system is delivered as a Next.js frontend with a Flask backend and YOLO-based models. DSP steps improve robustness under uneven lighting and noisy camera frames, while the ML model provides fast band localization. The result is a practical tool for students and hobbyists that is accurate, fast, and easy to use.
 
 ## Introduction
-Resistor Vision is a practical system for reading resistor color bands using a combination of classical digital signal processing, computer vision, and generative AI. The problem is inherently noisy: illumination changes, reflections, tiny labels, compression artifacts, and low-resolution camera input all make the useful signal difficult to isolate. That is why the project first applies image filtering and normalization, then uses trained models to localize resistor structures, and finally applies rule-based color decoding.
+This project is in the domain of image-based signal processing and computer vision. A resistor image is a visual signal where color bands encode digits, a multiplier, and tolerance. Real images have noise, reflections, and lighting bias, so raw RGB values are unreliable. The system combines DSP-based preprocessing with deep learning detection to stabilize the signal and make color estimation robust.
 
 ### Project Goal
-The goal is to produce a resilient resistor value estimator that works on desktop and mobile devices, supports multiple band formats, and gives users the option to manually correct any automatic result.
+To build a reliable resistor value estimator that works on desktop and mobile, supports 3 to 6 band resistors, and allows manual correction of results.
 
 ## Signal Processing Concepts
-This chapter explains the DSP ideas used throughout the pipeline.
+This section explains the DSP ideas used in the pipeline and the math behind them.
 
 ### Why DSP Matters Here
-The resistor image is a noisy signal. Useful information exists mainly in color transitions and band geometry, but the raw image also contains background clutter, lighting gradients, blur, and sensor noise. DSP helps by:
+The resistor image is a noisy signal. Useful information exists mainly in band color and band edges, but the raw image also contains background clutter, lighting gradients, blur, and sensor noise. DSP helps by:
 
 - reducing random noise,
 - preserving band edges,
@@ -30,22 +34,52 @@ The resistor image is a noisy signal. Useful information exists mainly in color 
 - and preparing cleaner input for the trained model.
 
 ### Image Filtering Pipeline
-The pipeline uses a small but effective chain of filters.
+The pipeline uses a short but effective chain of filters.
 
 #### Bilateral Filter
 The bilateral filter smooths pixels while preserving edges. It is useful for resistor images because band boundaries should remain sharp while background noise is reduced. Unlike a normal Gaussian blur, the bilateral filter considers both spatial distance and color similarity, so it reduces noise without destroying the sharp transitions between bands.
 
-#### Median Filter
-The median filter removes impulse noise and scattered bright/dark pixels. It is helpful for images captured from low-end cameras or compressed frames where isolated noisy pixels can disrupt color estimation.
+Mathematically, the bilateral filter output at pixel $p$ is:
+$$
+I'(p)=\frac{1}{W_p}\sum_{q}\exp\left(-\frac{\|p-q\|^2}{2\sigma_s^2}\right)\exp\left(-\frac{\|I(p)-I(q)\|^2}{2\sigma_r^2}\right)I(q)
+$$
+
+Python example (edge-preserving denoise using OpenCV):
+```python
+denoised = cv2.bilateralFilter(img, d=7, sigmaColor=60, sigmaSpace=60)
+```
+
+#### Median Statistics for Band Color
+For each detected band, we use the median color in LAB space instead of the mean. The median is robust to outliers like glare or background leakage. If $\mathbf{v}_1,\dots,\mathbf{v}_N$ are LAB samples in a band region, then:
+$$
+	ilde{\mathbf{v}}=\text{median}(\mathbf{v}_1,\dots,\mathbf{v}_N)
+$$
+
+Python example (median in LAB for a band patch):
+```python
+lab = cv2.cvtColor(band_patch, cv2.COLOR_BGR2LAB)
+median_lab = np.median(lab.reshape(-1, 3), axis=0)
+```
 
 #### CLAHE
 Contrast Limited Adaptive Histogram Equalization (CLAHE) is applied to improve local contrast. It is especially useful when the resistor is under uneven lighting. Instead of stretching the entire histogram globally, CLAHE enhances smaller regions and avoids over-amplifying noise.
 
-#### Sharpening
-After denoising, mild sharpening helps restore the visual prominence of band edges. This makes band separation easier for the detector and improves the precision of the color sampling step.
+#### White Balance (Gray World)
+Each color channel is scaled so the average color becomes neutral gray. If $\mu_c$ is the mean of channel $c$ and $\mu_{gray}$ is the average of all channels, then:
+$$
+s_c=\frac{\mu_{gray}}{\mu_c+\epsilon},\quad I'_c=\text{clip}(I_c\cdot s_c)
+$$
+This reduces lighting color bias before color matching.
+
+Python example (gray-world white balance):
+```python
+mean_bgr = img.reshape(-1, 3).mean(axis=0)
+scale = mean_bgr.mean() / (mean_bgr + 1e-6)
+balanced = np.clip(img * scale, 0, 255).astype(np.uint8)
+```
 
 ### Color Spaces
-RGB is not ideal for direct color matching because it does not reflect perceptual similarity well. The project therefore uses LAB space when comparing measured band colors against reference colors. LAB is more perceptually uniform, so Euclidean distance is more meaningful there.
+RGB is not ideal for direct color matching because it does not reflect perceptual similarity well. The project therefore uses LAB space when comparing measured band colors against reference colors. LAB is more perceptually uniform, so Euclidean distance is more meaningful.
 
 $$
 \Delta = \lVert C_{measured} - C_{reference} \rVert_2
@@ -53,17 +87,23 @@ $$
 
 where $C$ is the LAB color vector. The smallest distance determines the most likely resistor color.
 
+Python example (LAB distance matching):
+```python
+diff = np.linalg.norm(measured_lab - ref_lab)
+best = min(refs, key=lambda r: np.linalg.norm(measured_lab - refs[r]))
+```
+
 ### Illumination Normalization
 To reduce lighting effects, the pipeline normalizes brightness using channel-level adjustment and local contrast enhancement. This matters because shadows and highlights can shift the apparent color of a resistor band even when the underlying physical color is correct.
 
 ## Dataset and Model Training
-This chapter explains how the detection models were trained and why that matters for the final result.
+This section explains the dataset and training strategy used for the detection models.
 
 ### Dataset Organization
-The local dataset is stored under `ml/Band-Detection-2`. It contains annotated resistor images for training body detection and band localization. Training quality depends heavily on clean annotations and good dataset diversity.
+The dataset is stored under `ml/Band-Detection-2`. It contains annotated images for resistor body detection and color band localization. Training quality depends on clean labels and diverse lighting conditions.
 
 ### Annotation Strategy
-The dataset should include:
+The dataset includes:
 
 - centered and off-center resistors,
 - different resistor orientations,
@@ -72,7 +112,7 @@ The dataset should include:
 - band labels that preserve the left-to-right order.
 
 ### Augmentation
-The training pipeline benefits from augmentation because real camera images vary significantly. Useful augmentations include:
+Augmentation is required because real camera images vary. Used augmentations include:
 
 - brightness and contrast shifts,
 - slight rotations and crops,
@@ -85,13 +125,13 @@ These augmentations improve generalization and make the model less sensitive to 
 ### Model Architecture
 The project uses a two-stage approach:
 
-1. a cropper/detector to locate the resistor body,
-2. a band detector or segmenter to identify the color bands inside the crop.
+1. A cropper/detector to locate the resistor body.
+2. A band detector or segmenter to identify the color bands inside the crop.
 
 A YOLO-style model is suitable for the first stage because it is fast and practical for real-time use. For the second stage, a segmentation-aware model helps when bands are narrow or partially blurred.
 
 ### Training Objective
-The detector is trained to maximize bounding box or mask accuracy. For band recognition, training emphasizes the correct ordering of the bands because resistor decoding depends on sequence, not just detection.
+The detector is trained to maximize bounding box or mask accuracy. For band recognition, training emphasizes correct band order because decoding depends on sequence, not just detection.
 
 ### Evaluation
 The model is evaluated using:

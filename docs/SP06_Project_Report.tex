@@ -6,215 +6,250 @@
 \usepackage{geometry}
 \usepackage{titlesec}
 \usepackage{booktabs}
-\usepackage{xcolor}
+\usepackage{array}
 
 \geometry{margin=1in}
 
-	itleformat{\chapter}[display]
-    {\normalfont\huge\bfseries}{\chaptertitlename\ \thechapter}{20pt}{\Huge}
+\titleformat{\chapter}[display]
+  {\normalfont\huge\bfseries}{\chaptertitlename\ \thechapter}{20pt}{\Huge}
 
 \begin{document}
 
+% --- Cover Page ---
 \begin{titlepage}
-        \centering
-        {\Large \textbf{Indian Institute of Technology Madras}} \\
-        {\large BS Electronic Systems} \\
-        \vfill
-        {\huge \textbf{Resistor Vision: AI-Assisted Resistor Value Estimation}} \\
-        {\large A Signal-Processing-focused report on image filtering, model training, and Gemini integration} \\
-        \vfill
-        {\Large Signal Processing and Intelligent Vision Project Report} \\
-        \vfill
-        \begin{flushleft}
-        	extbf{Author:} [Your Full Name] \\
-        	extbf{Roll Number:} [Your Roll No.] \\
-        	extbf{Project Code:} SP06 \\
-        	extbf{Submission Date:} [DD-MM-YYYY] \\
-        	extbf{Instructor:} [Instructor Name]
-        \end{flushleft}
+    \centering
+    {\Large \textbf{Indian Institute of Technology Madras}} \\
+    {\large BS Electronic Systems} \\
+    \vfill
+    {\huge \textbf{Resistor Value Detection Using DSP and Deep Learning}} \\
+    {\large Real-time and AI-assisted color band decoding} \\
+    \vfill
+    {\Large Signal Processing Project Report} \\
+    \vfill
+    \begin{flushleft}
+    \textbf{Author:} Anant Kumar \\
+    \textbf{Roll Number:} 23f3000375 \\
+    \textbf{Project Code:} SP06 \\
+    \textbf{Submission Date:} 28-05-2026 \\
+    \textbf{Instructor:} Vishal
+    \end{flushleft}
 \end{titlepage}
 
-	ableofcontents
+% --- Table of Contents ---
+\tableofcontents
 \newpage
 
+% --- Abstract ---
 \chapter*{Abstract}
 \addcontentsline{toc}{chapter}{Abstract}
-This report focuses on the signal-processing concepts, model training pipeline, and Gemini integration used in Resistor Vision. The project solves resistor color decoding with three workflows: manual calculator, live camera scan, and AI-assisted interpretation. The report explains the image filtering steps, dataset preparation, model training strategy, and the role of Gemini as a semantic fallback when classical and model-based analysis is uncertain.
+Reading resistor values from color bands is a common task in electronics, but it is slow and error-prone for beginners and in low-light environments. This project builds a web-based system that automatically reads resistor color bands from live camera frames or uploaded images and returns the resistance value with tolerance. The pipeline combines a deep learning model for band detection with a digital signal processing (DSP) color analysis stage. Key DSP steps include gray-world white balance, edge-preserving denoising using a bilateral filter, local contrast enhancement using CLAHE in the LAB color space, and robust color estimation using median statistics and perceptual color distance. The system is deployed as a Next.js frontend with a Flask backend. The backend performs model inference using YOLO and computes resistor values using the standard color-code rules. An AI fallback route can call a multimodal model for difficult images and then verifies or refines the result locally. The result is a fast, user-friendly tool that improves accuracy under uneven lighting and provides both automatic detection and manual correction options.
 
 \chapter{Introduction}
-Resistor Vision is a practical system for reading resistor color bands using a combination of classical digital signal processing, computer vision, and generative AI. The problem is inherently noisy: illumination changes, reflections, tiny labels, compression artifacts, and low-resolution camera input all make the useful signal difficult to isolate. That is why the project first applies image filtering and normalization, then uses trained models to localize resistor structures, and finally applies rule-based color decoding.
+This project is in the domain of image-based signal processing and computer vision. A resistor image is a visual signal where the color bands encode digits, a multiplier, and tolerance. In practice, images are affected by noise, uneven lighting, and camera color bias. These distortions make simple color thresholding unreliable. Modern solutions use deep learning for object detection and segmentation, and then apply DSP-style preprocessing to stabilize the color features. This work builds a complete system that combines both: a deep model detects the resistor and band locations, and a DSP pipeline improves color measurement before color matching. The final output is a readable resistor value that can be used by students or engineers quickly.
 
-\section{Project Goal}
-The goal is to produce a resilient resistor value estimator that works on desktop and mobile devices, supports multiple band formats, and gives users the option to manually correct any automatic result.
+\section{Motivation}
+This project was chosen because reading resistor values is a frequent task in labs and learning environments. Many people find color codes confusing, and small errors lead to wrong circuit values. A camera-based tool that works on a phone or laptop can save time and reduce mistakes, especially for beginners.
 
-\chapter{Signal Processing Concepts}
-This chapter explains the DSP ideas used throughout the pipeline.
+\section{Scope of the Project}
+In scope: detecting a resistor in an image, extracting band colors, computing the value for 3 to 6 band resistors, and providing a simple web interface. Out of scope: full hardware calibration, industrial-grade accuracy certification, and handling multiple resistors in the same frame at once.
 
-\section{Why DSP Matters Here}
-The resistor image is a noisy signal. Useful information exists mainly in color transitions and band geometry, but the raw image also contains background clutter, lighting gradients, blur, and sensor noise. DSP helps by:
+\chapter{Problem Statement}
+State the specific problem your project solves in 1-2 paragraphs. Be specific and technical.
+\begin{quote}
+    "Existing manual resistor reading is slow and error-prone, and basic color thresholding fails under uneven lighting. This project aims to design and implement an image-based system that detects resistor bands using deep learning and improves color estimation using DSP-based preprocessing, then calculates the resistance value and tolerance according to standard color-code rules."
+\end{quote}
+Assumptions: the resistor is visible in the frame, bands are not fully occluded, and the image is in standard RGB/BGR color format. Constraints: lighting conditions may vary, and camera sensors can introduce color bias.
+
+\chapter{Goals and Objectives}
+\section{Primary Goal}
+To build a web application that reads resistor values from images using a robust DSP and deep learning pipeline.
+
+\section{Specific Objectives}
 \begin{itemize}
-    \item reducing random noise,
-    \item preserving band edges,
-    \item improving local contrast,
-    \item separating color information from brightness effects,
-    \item and preparing cleaner input for the trained model.
+    \item Objective 1: Detect the resistor body and color bands using a trained object detection and segmentation model.
+    \item Objective 2: Apply DSP preprocessing to normalize lighting and reduce noise before color matching.
+    \item Objective 3: Compute resistance values for 3, 4, 5, and 6 band resistors using standard code tables.
+    \item Objective 4: Provide a real-time scan mode and an AI-assisted image analysis mode.
+    \item Objective 5: Build a user-friendly web interface with manual correction options.
 \end{itemize}
 
-\section{Image Filtering Pipeline}
-The pipeline uses a small but effective chain of filters.
+\chapter{Methodology}
+The system has two main routes: live scan and AI scan. Both routes use the same core pipeline: detect the resistor, crop the region of interest, detect band locations, preprocess the crop using DSP techniques, estimate each band color, and convert colors to a resistance value. The AI scan route also calls a multimodal model for difficult cases and then verifies the result locally.
 
-\subsection{Bilateral Filter}
-The bilateral filter smooths pixels while preserving edges. It is useful for resistor images because band boundaries should remain sharp while background noise is reduced. Unlike a normal Gaussian blur, the bilateral filter considers both spatial distance and color similarity, so it reduces noise without destroying the sharp transitions between bands.
+\section{System Overview}
+High-level block diagram / flowchart explaining the end-to-end pipeline. Insert your diagram here using:
+\begin{verbatim}
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.8\textwidth]{system_diagram.png}
+    \caption{System architecture block diagram}
+\end{figure}
+\end{verbatim}
 
-\subsection{Median Filter}
-The median filter removes impulse noise and scattered bright/dark pixels. It is helpful for images captured from low-end cameras or compressed frames where isolated noisy pixels can disrupt color estimation.
+\section{Signal Processing Techniques Used}
+The main DSP techniques are color normalization, edge-preserving denoising, local contrast enhancement, robust statistics, and perceptual color distance in LAB space.
 
-\subsection{CLAHE}
-Contrast Limited Adaptive Histogram Equalization (CLAHE) is applied to improve local contrast. It is especially useful when the resistor is under uneven lighting. Instead of stretching the entire histogram globally, CLAHE enhances smaller regions and avoids over-amplifying noise.
-
-\subsection{Sharpening}
-After denoising, mild sharpening helps restore the visual prominence of band edges. This makes band separation easier for the detector and improves the precision of the color sampling step.
-
-\section{Color Spaces}
-RGB is not ideal for direct color matching because it does not reflect perceptual similarity well. The project therefore uses LAB space when comparing measured band colors against reference colors. LAB is more perceptually uniform, so Euclidean distance is more meaningful there.
-
+\subsection{Filtering}
+An edge-preserving bilateral filter is used to reduce noise while keeping band edges sharp. For a pixel $p$, the filtered value is:
 \begin{equation}
-\Delta = \lVert C_{measured} - C_{reference} \rVert_2
+    I'(p) = \frac{1}{W_p} \sum_{q} \exp\left( -\frac{\|p-q\|^2}{2\sigma_s^2} \right) \exp\left( -\frac{\|I(p)-I(q)\|^2}{2\sigma_r^2} \right) I(q)
+\end{equation}
+Here, $\sigma_s$ controls spatial smoothing and $\sigma_r$ controls intensity smoothing. This reduces sensor noise and small texture variations without blurring the band boundaries.
+
+Python example (edge-preserving denoise):
+\begin{verbatim}
+denoised = cv2.bilateralFilter(img, d=7, sigmaColor=60, sigmaSpace=60)
+\end{verbatim}
+
+\subsection{Transform-Domain Analysis}
+Transform-domain methods (FFT or wavelets) are not required because the signal is a static color image. Instead, the project uses spatial-domain filtering and color-space transforms, which are more suitable for this task.
+
+\subsection{Additional Techniques}
+\textbf{Gray-world white balance:} Each channel is scaled so that the average color becomes neutral gray. If $\mu_c$ is the mean of channel $c$ and $\mu_{gray}$ is the average of all channels, then:
+\begin{equation}
+    s_c = \frac{\mu_{gray}}{\mu_c + \epsilon}, \quad I'_c = \text{clip}(I_c \cdot s_c)
 \end{equation}
 
-where $C$ is the LAB color vector. The smallest distance determines the most likely resistor color.
+Python example (gray-world white balance):
+\begin{verbatim}
+mean_bgr = img.reshape(-1, 3).mean(axis=0)
+scale = mean_bgr.mean() / (mean_bgr + 1e-6)
+balanced = np.clip(img * scale, 0, 255).astype(np.uint8)
+\end{verbatim}
 
-\section{Illumination Normalization}
-To reduce lighting effects, the pipeline normalizes brightness using channel-level adjustment and local contrast enhancement. This matters because shadows and highlights can shift the apparent color of a resistor band even when the underlying physical color is correct.
+\textbf{CLAHE in LAB:} The image is converted to LAB; only the $L$ channel is equalized locally to normalize brightness. This improves band visibility in shadows and highlights.
 
-\chapter{Dataset and Model Training}
-This chapter explains how the detection models were trained and why that matters for the final result.
-
-\section{Dataset Organization}
-The local dataset is stored under \texttt{ml/Band-Detection-2}. It contains annotated resistor images for training body detection and band localization. Training quality depends heavily on clean annotations and good dataset diversity.
-
-\section{Annotation Strategy}
-The dataset should include:
-\begin{itemize}
-    \item centered and off-center resistors,
-    \item different resistor orientations,
-    \item varying lighting conditions,
-    \item clean examples and difficult examples,
-    \item band labels that preserve the left-to-right order.
-\end{itemize}
-
-\section{Augmentation}
-The training pipeline benefits from augmentation because real camera images vary significantly. Useful augmentations include:
-\begin{itemize}
-    \item brightness and contrast shifts,
-    \item slight rotations and crops,
-    \item blur and noise injection,
-    \item small color jitter,
-    \item resizing and aspect variation.
-\end{itemize}
-
-These augmentations improve generalization and make the model less sensitive to camera conditions.
-
-\section{Model Architecture}
-The project uses a two-stage approach:
-\begin{enumerate}
-    \item a cropper/detector to locate the resistor body,
-    \item a band detector or segmenter to identify the color bands inside the crop.
-\end{enumerate}
-
-A YOLO-style model is suitable for the first stage because it is fast and practical for real-time use. For the second stage, a segmentation-aware model helps when bands are narrow or partially blurred.
-
-\section{Training Objective}
-The detector is trained to maximize bounding box or mask accuracy. For band recognition, training emphasizes the correct ordering of the bands because resistor decoding depends on sequence, not just detection.
-
-\section{Evaluation}
-The model is evaluated using:
-\begin{itemize}
-    \item detection accuracy for the resistor crop,
-    \item IoU for band localization,
-    \item band order correctness,
-    \item and end-to-end resistor value accuracy.
-\end{itemize}
-
-\chapter{Color Decoding and Resistance Computation}
-Once the bands are detected, the system converts them into a numeric resistor value.
-
-\section{Standard Rules}
-For 3-band and 4-band resistors:
+\textbf{Robust color estimate:} For each band, only the central region is sampled. The median LAB vector is computed to reduce outlier effects:
 \begin{equation}
-R = (10d_1 + d_2) \times m
+    \tilde{\mathbf{v}} = \text{median}(\mathbf{v}_1, \mathbf{v}_2, \dots, \mathbf{v}_N)
 \end{equation}
 
-For 5-band and 6-band resistors:
+Python example (median in LAB for band patch):
+\begin{verbatim}
+lab = cv2.cvtColor(band_patch, cv2.COLOR_BGR2LAB)
+median_lab = np.median(lab.reshape(-1, 3), axis=0)
+\end{verbatim}
+
+\textbf{Perceptual color distance:} Color matching uses Euclidean distance in LAB space:
 \begin{equation}
-R = (100d_1 + 10d_2 + d_3) \times m
+    d = \| \mathbf{v}_{measured} - \mathbf{v}_{ref} \|_2
 \end{equation}
+The closest reference color is selected. If $d$ is above a threshold, the band is marked as UNKNOWN.
 
-where $d_i$ are the significant digits and $m$ is the multiplier.
+Python example (LAB distance matching):
+\begin{verbatim}
+diff = np.linalg.norm(measured_lab - ref_lab)
+best = min(refs, key=lambda r: np.linalg.norm(measured_lab - refs[r]))
+\end{verbatim}
 
-\section{Tolerance and Temperature Coefficient}
-The final band gives the tolerance, and in 6-band resistors the last band can also encode the temperature coefficient. This makes the output more complete and useful for electronics work.
+\section{Theoretical Background}
+The filtering and color preprocessing are based on standard signal processing concepts: spatial filtering, noise reduction, and contrast normalization. The choice of LAB space uses the idea of perceptual uniformity, where Euclidean distance approximates human color difference. The bilateral filter and CLAHE are commonly used in image processing to stabilize features under variable lighting conditions.
 
-\chapter{Gemini AI Integration}
-Gemini is used when the image is ambiguous or when a second semantic interpretation is helpful.
-
-\section{Why Gemini}
-Classical filtering and trained detectors are strong at geometry and color localization, but they can still struggle when the resistor is partially occluded, blurred, or poorly lit. Gemini provides a higher-level interpretation layer that can reason over the cropped resistor image.
-
-\section{Prompt Design}
-The prompt is designed to be strict and structured:
+\chapter{Implementation Details}
+\section{Tools and Technologies}
 \begin{itemize}
-    \item return JSON only,
-    \item read bands from left to right,
-    \item output band count and color list,
-    \item include resistor value, tolerance, and confidence,
-    \item mention uncertainty if the image is ambiguous.
+    \item Programming Language: Python, TypeScript
+    \item Libraries: OpenCV, NumPy, Ultralytics YOLO, Flask, Next.js, React
+    \item Platform: Web (browser-based UI)
+    \item Hosting: Local development and Vercel-compatible deployment
 \end{itemize}
 
-\section{Fallback Logic}
-If Gemini is not available or the output is incomplete, the backend falls back to local analysis. This makes the system robust and prevents a hard failure when the API is unavailable.
+\section{System Architecture}
+The backend is a Flask service with three routes: (1) live scan from camera frames, (2) AI scan for uploaded images, and (3) manual color-to-value calculation. The live scan and AI scan routes load two YOLO models: a cropper model to detect the resistor region and a band model to detect each color band. The frontend is a Next.js app with pages for live scan, AI scan, and manual calculation.
 
-\chapter{Implementation}
-The system is split into a frontend and backend.
+\section{Key Algorithms / Pseudocode}
+\begin{verbatim}
+def analyze_resistor(frame):
+    crop = detect_resistor_crop(frame)
+    crop = preprocess_crop(crop)  # white balance + denoise + CLAHE
+    bands = detect_band_boxes(crop)
+    colors = []
+    for band in bands:
+        band_img = crop_band_region(crop, band)
+        color = estimate_color_lab_median(band_img)
+        colors.append(color)
+    value = decode_resistor_value(colors)
+    return value
+\end{verbatim}
 
-\section{Frontend}
-The frontend uses Next.js, TypeScript, and Tailwind CSS. It includes:
-\begin{itemize}
-    \item a manual calculator,
-    \item a live camera scanner,
-    \item an AI-assisted upload/capture page,
-    \item and a homepage containing the project report.
-\end{itemize}
+\section{User Interface}
+The interface has three pages: Live Scan (real-time camera frames), AI Scan (upload or capture a single image for analysis), and Calculate (manual band selection with an illustration). The UI shows detected band colors, the calculated resistor value, and provides manual correction to handle edge cases.
 
-\section{Backend}
-The backend uses Flask and Python. It provides routes for direct resistor computation, live-scan processing, and Gemini-assisted analysis. Images are transferred as base64 strings in JSON.
+\chapter{Problems Faced and Solutions}
+\section{Problem 1: Lighting bias and color shifts}
+\textbf{Issue:} Raw camera images showed strong color casts, causing incorrect band matches. \\
+\textbf{Solution:} Gray-world white balance and CLAHE were added before color matching to normalize lighting.
+
+\section{Problem 2: Noisy band regions}
+\textbf{Issue:} Small band regions contained noise and background leakage. \\
+\textbf{Solution:} Bilateral filtering and median LAB sampling from the band center improved stability.
 
 \chapter{Results and Discussion}
-The manual calculator gives exact values when the input colors are correct. The live scanner is useful for quick inspections, but its quality depends on lighting and camera stability. The Gemini-assisted pipeline improves interpretation when the physical image is not clean enough for pure rule-based decoding.
+\section{Experimental Setup}
+Testing was done on camera frames and uploaded images of resistors under indoor lighting. The models were trained on labeled resistor images and evaluated qualitatively. The main metrics were correct band order, correct color classification, and final value accuracy.
 
-The most important observation is that the DSP steps significantly improve the downstream pipeline. Better preprocessing means better band detection, and better band detection means more reliable resistance decoding.
+\section{Quantitative Results}
+Formal benchmarking was not performed in this project. The following table indicates placeholders for future measurements.
+\begin{table}[h]
+    \centering
+    \begin{tabular}{|l|c|c|}
+        \hline
+        Metric & Expected & Observed \\
+        \hline
+        Band detection accuracy & > 90\% & Not measured \\
+        Color classification accuracy & > 85\% & Not measured \\
+        End-to-end latency & < 1 s & Not measured \\
+        \hline
+    \end{tabular}
+    \caption{Performance metrics}
+\end{table}
+
+\section{Qualitative Results}
+The system successfully detects resistor crops and band boxes in most clear images. The DSP preprocessing improves stability under uneven light. The UI displays detected colors and allows manual correction when the system is uncertain.
+
+\section{Discussion}
+The hybrid approach works well because the deep model handles object detection and band localization, while DSP handles color normalization. This separation makes the system more robust to lighting changes. Limitations include failure when the resistor is highly reflective, when bands are worn, or when the camera is too far and bands are very small.
+
+\chapter{Conclusions}
+\section{Summary of Contributions}
+This project built a full pipeline for resistor value detection using DSP preprocessing and YOLO-based band detection. It delivered a web interface for live scanning and AI-assisted image analysis. The system demonstrates how classical DSP can improve the reliability of deep learning outputs.
 
 \section{Limitations}
-The main limitations are reflections, low contrast, image blur, and the fact that AI output can still vary. Manual correction remains necessary in some cases.
+The system is not yet benchmarked with a large test set and may struggle with extreme lighting or heavy occlusion. It also assumes a single resistor in the frame.
 
-\chapter{Conclusion and Future Work}
-This project combines signal processing, model training, and Gemini AI into one resistor analysis platform. The strongest design choice is the layered pipeline: filtering first, model inference second, and Gemini interpretation as a fallback or enhancement.
+\section{Future Work}
+Future work includes building a labeled validation set, adding automatic confidence calibration, supporting multiple resistors per frame, and improving the mobile experience with on-device inference.
 
-Future work can include better training data, improved band segmentation, offline fallback models, and a downloadable PDF report flow.
+\chapter{Individual Contribution}
+This is an individual project; all work was carried out by the author.
+For group projects, list specific contributions:
+\begin{itemize}
+    \item Signal acquisition module: Designed and implemented the [...] module
+    \item DSP pipeline: Implemented [specific techniques]
+    \item UI/Dashboard: Built [specific pages/features]
+    \item Testing and validation: Designed test cases for [...]
+    \item Documentation: Wrote sections [...] of the report
+\end{itemize}
 
 \chapter{Annexure}
+\textbf{Important: Access Permissions} \\
+All linked files must have "Anyone with the link" access.
+
 \section{Video Demonstration}
-Add the final demo link here.
+Google Drive Link: \href{PASTEYOURVIDEODEMOLINKHERE}{[PASTE YOUR VIDEO DEMO LINK HERE]}
 
 \section{Source Code}
-Add the repository or ZIP link here.
+Google Drive Link (ZIP file): \href{PASTEYOURCODEZIPLINKHERE}{[PASTE YOUR CODE ZIP LINK HERE]}
+
+\section{Live Deployment (if applicable)}
+App URL: \href{PASTELIVEAPPLINKHERE}{[PASTE LIVE APP LINK HERE, IF DEPLOYED]}
 
 \begin{thebibliography}{9}
-        \bibitem{oppenheim} A. V. Oppenheim and R. W. Schafer, \textit{Discrete-Time Signal Processing}, 3rd ed., Pearson, 2010.
-        \bibitem{proakis} J. G. Proakis and D. G. Manolakis, \textit{Digital Signal Processing: Principles, Algorithms, and Applications}, 4th ed., Pearson, 2007.
-        \bibitem{opencv} OpenCV Documentation, \url{https://docs.opencv.org/}
-        \bibitem{ultralytics} Ultralytics YOLO Documentation, \url{https://docs.ultralytics.com/}
-        \bibitem{gemini} Google Gemini API Documentation, \url{https://ai.google.dev/}
+    \bibitem{oppenheim} A. V. Oppenheim and R. W. Schafer, \textit{Discrete-Time Signal Processing}, 3rd ed., Pearson, 2010.
+    \bibitem{proakis} J. G. Proakis and D. G. Manolakis, \textit{Digital Signal Processing: Principles, Algorithms, and Applications}, 4th ed., Pearson, 2007.
+    \bibitem{opencv} OpenCV Documentation, \textit{Image Processing and Color Spaces}.
+    \bibitem{ultralytics} Ultralytics YOLO Documentation, \textit{YOLOv8 Models}.
+    \bibitem{vercel} Vercel Services Documentation, \textit{Next.js + Flask deployment}.
 \end{thebibliography}
 
 \end{document}
