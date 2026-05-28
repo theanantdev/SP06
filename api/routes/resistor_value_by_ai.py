@@ -198,6 +198,48 @@ def decode_image(payload):
     return frame
 
 
+def preprocess_crop(crop):
+    if crop is None or crop.size == 0:
+        return crop
+
+    mean_bgr = np.mean(crop.reshape(-1, 3), axis=0)
+    mean_gray = float(np.mean(mean_bgr)) if mean_bgr.size == 3 else 1.0
+    scale = mean_gray / (mean_bgr + 1e-6)
+    balanced = np.clip(crop * scale, 0, 255).astype(np.uint8)
+    denoised = cv2.bilateralFilter(balanced, d=7, sigmaColor=60, sigmaSpace=60)
+
+    lab = cv2.cvtColor(denoised, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    l = clahe.apply(l)
+    enhanced = cv2.cvtColor(cv2.merge((l, a, b)), cv2.COLOR_LAB2BGR)
+
+    return enhanced
+
+
+def extract_band_color(band_img, ref_labs):
+    if band_img is None or band_img.size == 0:
+        return "UNKNOWN", float("inf")
+
+    h, w = band_img.shape[:2]
+    y1, y2 = int(h * 0.2), int(h * 0.8)
+    x1, x2 = int(w * 0.2), int(w * 0.8)
+    core = band_img[y1:y2, x1:x2] if y2 > y1 and x2 > x1 else band_img
+
+    lab = cv2.cvtColor(core, cv2.COLOR_BGR2LAB)
+    median_lab = np.median(lab.reshape(-1, 3), axis=0)
+
+    best_color = "UNKNOWN"
+    min_diff = float("inf")
+    for color_name, ref_lab in ref_labs.items():
+        diff = float(np.linalg.norm(median_lab - ref_lab))
+        if diff < min_diff:
+            min_diff = diff
+            best_color = color_name
+
+    return best_color, min_diff
+
+
 def crop_resistor(frame):
     cropper = load_cropper_model()
     crop_results = cropper.predict(frame, device="mps", conf=0.5, verbose=False)
@@ -219,7 +261,7 @@ def crop_resistor(frame):
 
 def build_annotated_crop(crop):
     band_model = load_band_model()
-    enhanced_crop = cv2.bilateralFilter(crop, d=5, sigmaColor=45, sigmaSpace=45)
+    enhanced_crop = preprocess_crop(crop)
     band_results = band_model.predict(
         enhanced_crop, device="mps", conf=0.25, verbose=False
     )
@@ -234,6 +276,26 @@ def build_annotated_crop(crop):
     detected_colors = []
     annotated = crop.copy()
 
+    ref_labs = {}
+    for color_name, ref_bgr in {
+        "BLACK": (45, 45, 45),
+        "BROWN": (65, 55, 75),
+        "RED": (55, 45, 110),
+        "ORANGE": (50, 100, 175),
+        "YELLOW": (55, 145, 170),
+        "GREEN": (70, 120, 60),
+        "BLUE": (150, 100, 50),
+        "VIOLET": (100, 65, 100),
+        "GREY": (140, 140, 140),
+        "WHITE": (220, 220, 220),
+        "GOLD": (90, 133, 156),
+        "SILVER": (140, 143, 105),
+    }.items():
+        ref_arr = np.uint8([[list(ref_bgr)]])
+        ref_labs[color_name] = cv2.cvtColor(ref_arr, cv2.COLOR_BGR2LAB)[0, 0].astype(
+            np.float32
+        )
+
     for index, band in enumerate(bands):
         bx1, by1, bx2, by2 = band["box"]
         by1, by2 = max(0, by1), min(enhanced_crop.shape[0], by2)
@@ -243,35 +305,7 @@ def build_annotated_crop(crop):
         if band_img.size == 0:
             continue
 
-        median_color_bgr = np.median(band_img.reshape(-1, 3), axis=0)
-        measured = np.uint8([[np.clip(median_color_bgr, 0, 255)]])
-        measured_lab = cv2.cvtColor(measured, cv2.COLOR_BGR2LAB)[0, 0].astype(
-            np.float32
-        )
-
-        best_color = "UNKNOWN"
-        min_diff = float("inf")
-        for color_name, ref_bgr in {
-            "BLACK": (45, 45, 45),
-            "BROWN": (65, 55, 75),
-            "RED": (55, 45, 110),
-            "ORANGE": (50, 100, 175),
-            "YELLOW": (55, 145, 170),
-            "GREEN": (70, 120, 60),
-            "BLUE": (150, 100, 50),
-            "VIOLET": (100, 65, 100),
-            "GREY": (140, 140, 140),
-            "WHITE": (220, 220, 220),
-            "GOLD": (90, 133, 156),
-            "SILVER": (140, 143, 105),
-        }.items():
-            ref_arr = np.uint8([[list(ref_bgr)]])
-            ref_lab = cv2.cvtColor(ref_arr, cv2.COLOR_BGR2LAB)[0, 0].astype(np.float32)
-            diff = float(np.linalg.norm(measured_lab - ref_lab))
-            if diff < min_diff:
-                min_diff = diff
-                best_color = color_name
-
+        best_color, min_diff = extract_band_color(band_img, ref_labs)
         if min_diff <= 45.0:
             detected_colors.append(best_color.lower())
 
