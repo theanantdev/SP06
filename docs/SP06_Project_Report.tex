@@ -1,0 +1,220 @@
+\documentclass[12pt,a4paper]{report}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{titlesec}
+\usepackage{booktabs}
+\usepackage{xcolor}
+
+\geometry{margin=1in}
+
+	itleformat{\chapter}[display]
+    {\normalfont\huge\bfseries}{\chaptertitlename\ \thechapter}{20pt}{\Huge}
+
+\begin{document}
+
+\begin{titlepage}
+        \centering
+        {\Large \textbf{Indian Institute of Technology Madras}} \\
+        {\large BS Electronic Systems} \\
+        \vfill
+        {\huge \textbf{Resistor Vision: AI-Assisted Resistor Value Estimation}} \\
+        {\large A Signal-Processing-focused report on image filtering, model training, and Gemini integration} \\
+        \vfill
+        {\Large Signal Processing and Intelligent Vision Project Report} \\
+        \vfill
+        \begin{flushleft}
+        	extbf{Author:} [Your Full Name] \\
+        	extbf{Roll Number:} [Your Roll No.] \\
+        	extbf{Project Code:} SP06 \\
+        	extbf{Submission Date:} [DD-MM-YYYY] \\
+        	extbf{Instructor:} [Instructor Name]
+        \end{flushleft}
+\end{titlepage}
+
+	ableofcontents
+\newpage
+
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+This report focuses on the signal-processing concepts, model training pipeline, and Gemini integration used in Resistor Vision. The project solves resistor color decoding with three workflows: manual calculator, live camera scan, and AI-assisted interpretation. The report explains the image filtering steps, dataset preparation, model training strategy, and the role of Gemini as a semantic fallback when classical and model-based analysis is uncertain.
+
+\chapter{Introduction}
+Resistor Vision is a practical system for reading resistor color bands using a combination of classical digital signal processing, computer vision, and generative AI. The problem is inherently noisy: illumination changes, reflections, tiny labels, compression artifacts, and low-resolution camera input all make the useful signal difficult to isolate. That is why the project first applies image filtering and normalization, then uses trained models to localize resistor structures, and finally applies rule-based color decoding.
+
+\section{Project Goal}
+The goal is to produce a resilient resistor value estimator that works on desktop and mobile devices, supports multiple band formats, and gives users the option to manually correct any automatic result.
+
+\chapter{Signal Processing Concepts}
+This chapter explains the DSP ideas used throughout the pipeline.
+
+\section{Why DSP Matters Here}
+The resistor image is a noisy signal. Useful information exists mainly in color transitions and band geometry, but the raw image also contains background clutter, lighting gradients, blur, and sensor noise. DSP helps by:
+\begin{itemize}
+    \item reducing random noise,
+    \item preserving band edges,
+    \item improving local contrast,
+    \item separating color information from brightness effects,
+    \item and preparing cleaner input for the trained model.
+\end{itemize}
+
+\section{Image Filtering Pipeline}
+The pipeline uses a small but effective chain of filters.
+
+\subsection{Bilateral Filter}
+The bilateral filter smooths pixels while preserving edges. It is useful for resistor images because band boundaries should remain sharp while background noise is reduced. Unlike a normal Gaussian blur, the bilateral filter considers both spatial distance and color similarity, so it reduces noise without destroying the sharp transitions between bands.
+
+\subsection{Median Filter}
+The median filter removes impulse noise and scattered bright/dark pixels. It is helpful for images captured from low-end cameras or compressed frames where isolated noisy pixels can disrupt color estimation.
+
+\subsection{CLAHE}
+Contrast Limited Adaptive Histogram Equalization (CLAHE) is applied to improve local contrast. It is especially useful when the resistor is under uneven lighting. Instead of stretching the entire histogram globally, CLAHE enhances smaller regions and avoids over-amplifying noise.
+
+\subsection{Sharpening}
+After denoising, mild sharpening helps restore the visual prominence of band edges. This makes band separation easier for the detector and improves the precision of the color sampling step.
+
+\section{Color Spaces}
+RGB is not ideal for direct color matching because it does not reflect perceptual similarity well. The project therefore uses LAB space when comparing measured band colors against reference colors. LAB is more perceptually uniform, so Euclidean distance is more meaningful there.
+
+\begin{equation}
+\Delta = \lVert C_{measured} - C_{reference} \rVert_2
+\end{equation}
+
+where $C$ is the LAB color vector. The smallest distance determines the most likely resistor color.
+
+\section{Illumination Normalization}
+To reduce lighting effects, the pipeline normalizes brightness using channel-level adjustment and local contrast enhancement. This matters because shadows and highlights can shift the apparent color of a resistor band even when the underlying physical color is correct.
+
+\chapter{Dataset and Model Training}
+This chapter explains how the detection models were trained and why that matters for the final result.
+
+\section{Dataset Organization}
+The local dataset is stored under \texttt{ml/Band-Detection-2}. It contains annotated resistor images for training body detection and band localization. Training quality depends heavily on clean annotations and good dataset diversity.
+
+\section{Annotation Strategy}
+The dataset should include:
+\begin{itemize}
+    \item centered and off-center resistors,
+    \item different resistor orientations,
+    \item varying lighting conditions,
+    \item clean examples and difficult examples,
+    \item band labels that preserve the left-to-right order.
+\end{itemize}
+
+\section{Augmentation}
+The training pipeline benefits from augmentation because real camera images vary significantly. Useful augmentations include:
+\begin{itemize}
+    \item brightness and contrast shifts,
+    \item slight rotations and crops,
+    \item blur and noise injection,
+    \item small color jitter,
+    \item resizing and aspect variation.
+\end{itemize}
+
+These augmentations improve generalization and make the model less sensitive to camera conditions.
+
+\section{Model Architecture}
+The project uses a two-stage approach:
+\begin{enumerate}
+    \item a cropper/detector to locate the resistor body,
+    \item a band detector or segmenter to identify the color bands inside the crop.
+\end{enumerate}
+
+A YOLO-style model is suitable for the first stage because it is fast and practical for real-time use. For the second stage, a segmentation-aware model helps when bands are narrow or partially blurred.
+
+\section{Training Objective}
+The detector is trained to maximize bounding box or mask accuracy. For band recognition, training emphasizes the correct ordering of the bands because resistor decoding depends on sequence, not just detection.
+
+\section{Evaluation}
+The model is evaluated using:
+\begin{itemize}
+    \item detection accuracy for the resistor crop,
+    \item IoU for band localization,
+    \item band order correctness,
+    \item and end-to-end resistor value accuracy.
+\end{itemize}
+
+\chapter{Color Decoding and Resistance Computation}
+Once the bands are detected, the system converts them into a numeric resistor value.
+
+\section{Standard Rules}
+For 3-band and 4-band resistors:
+\begin{equation}
+R = (10d_1 + d_2) \times m
+\end{equation}
+
+For 5-band and 6-band resistors:
+\begin{equation}
+R = (100d_1 + 10d_2 + d_3) \times m
+\end{equation}
+
+where $d_i$ are the significant digits and $m$ is the multiplier.
+
+\section{Tolerance and Temperature Coefficient}
+The final band gives the tolerance, and in 6-band resistors the last band can also encode the temperature coefficient. This makes the output more complete and useful for electronics work.
+
+\chapter{Gemini AI Integration}
+Gemini is used when the image is ambiguous or when a second semantic interpretation is helpful.
+
+\section{Why Gemini}
+Classical filtering and trained detectors are strong at geometry and color localization, but they can still struggle when the resistor is partially occluded, blurred, or poorly lit. Gemini provides a higher-level interpretation layer that can reason over the cropped resistor image.
+
+\section{Prompt Design}
+The prompt is designed to be strict and structured:
+\begin{itemize}
+    \item return JSON only,
+    \item read bands from left to right,
+    \item output band count and color list,
+    \item include resistor value, tolerance, and confidence,
+    \item mention uncertainty if the image is ambiguous.
+\end{itemize}
+
+\section{Fallback Logic}
+If Gemini is not available or the output is incomplete, the backend falls back to local analysis. This makes the system robust and prevents a hard failure when the API is unavailable.
+
+\chapter{Implementation}
+The system is split into a frontend and backend.
+
+\section{Frontend}
+The frontend uses Next.js, TypeScript, and Tailwind CSS. It includes:
+\begin{itemize}
+    \item a manual calculator,
+    \item a live camera scanner,
+    \item an AI-assisted upload/capture page,
+    \item and a homepage containing the project report.
+\end{itemize}
+
+\section{Backend}
+The backend uses Flask and Python. It provides routes for direct resistor computation, live-scan processing, and Gemini-assisted analysis. Images are transferred as base64 strings in JSON.
+
+\chapter{Results and Discussion}
+The manual calculator gives exact values when the input colors are correct. The live scanner is useful for quick inspections, but its quality depends on lighting and camera stability. The Gemini-assisted pipeline improves interpretation when the physical image is not clean enough for pure rule-based decoding.
+
+The most important observation is that the DSP steps significantly improve the downstream pipeline. Better preprocessing means better band detection, and better band detection means more reliable resistance decoding.
+
+\section{Limitations}
+The main limitations are reflections, low contrast, image blur, and the fact that AI output can still vary. Manual correction remains necessary in some cases.
+
+\chapter{Conclusion and Future Work}
+This project combines signal processing, model training, and Gemini AI into one resistor analysis platform. The strongest design choice is the layered pipeline: filtering first, model inference second, and Gemini interpretation as a fallback or enhancement.
+
+Future work can include better training data, improved band segmentation, offline fallback models, and a downloadable PDF report flow.
+
+\chapter{Annexure}
+\section{Video Demonstration}
+Add the final demo link here.
+
+\section{Source Code}
+Add the repository or ZIP link here.
+
+\begin{thebibliography}{9}
+        \bibitem{oppenheim} A. V. Oppenheim and R. W. Schafer, \textit{Discrete-Time Signal Processing}, 3rd ed., Pearson, 2010.
+        \bibitem{proakis} J. G. Proakis and D. G. Manolakis, \textit{Digital Signal Processing: Principles, Algorithms, and Applications}, 4th ed., Pearson, 2007.
+        \bibitem{opencv} OpenCV Documentation, \url{https://docs.opencv.org/}
+        \bibitem{ultralytics} Ultralytics YOLO Documentation, \url{https://docs.ultralytics.com/}
+        \bibitem{gemini} Google Gemini API Documentation, \url{https://ai.google.dev/}
+\end{thebibliography}
+
+\end{document}
