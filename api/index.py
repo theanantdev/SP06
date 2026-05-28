@@ -1,6 +1,9 @@
 from flask import Flask, jsonify
 
+from routes.risistor_value_by_color import bp as resistor_value_by_color_bp
+
 app = Flask(__name__)
+app.register_blueprint(resistor_value_by_color_bp)
 
 
 @app.route("/")
