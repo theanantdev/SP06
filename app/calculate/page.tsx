@@ -150,7 +150,7 @@ function ColorChip({
                 style={{ backgroundColor: color.swatch }}
             />
             <span
-                className="rounded px-2 py-[2px]"
+                className=" px-2 py-[2px] rounded-full"
                 style={{ backgroundColor: color.swatch, color: color.textColor ?? "#111827" }}
             >
                 {color.label}
@@ -295,7 +295,7 @@ export default function CalculatePage() {
     };
 
     return (
-        <main className="min-h-screen bg-slate-100 p-4 sm:p-8">
+        <main className="min-h-screen p-4 sm:p-8">
             <div className="mx-auto w-full max-w-7xl rounded-3xl  sm:p-8">
                 <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
                     <div>
@@ -319,7 +319,7 @@ export default function CalculatePage() {
                     </label>
                 </div>
 
-                <div className=" border-slate-200 bg-gradient-to-br from-white to-amber-50 p-4">
+                <div className="  p-4">
                     <ResistorIllustration selectedColors={selectedColors} bandCount={bandCount} result={result} />
                 </div>
 

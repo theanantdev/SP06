@@ -137,7 +137,7 @@ function CompactCard({
     value: string;
 }) {
     return (
-        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+        <div className="px-3 py-2">
             <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-500">{title}</p>
             <p className="mt-1 text-sm font-semibold text-slate-900">{value}</p>
         </div>
@@ -334,23 +334,21 @@ export default function AiScanPage() {
     const manualFields = getFieldsForManual(manualBandCount);
 
     return (
-        <main className="min-h-screen bg-[radial-gradient(circle_at_top,#ecfeff_0,#f8fafc_40%,#e0f2fe_100%)] p-4 sm:p-8">
-            <div className="mx-auto grid w-full max-w-7xl gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-                <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-[0_18px_50px_rgba(15,23,42,0.12)] sm:p-6">
+        <main className="min-h-screen  p-4 sm:p-8">
+            <div className="mx-auto grid w-full max-w-7xl xl:grid-cols-[1.1fr_0.9fr]">
+                <section className="">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
                             <p className="text-xs font-black uppercase tracking-[0.25em] text-slate-500">AI Scan</p>
-                            <h1 className="text-3xl font-black text-slate-950">Gemini Resistor Analyzer</h1>
+                            <h1 className="text-3xl font-black text-slate-950">AI Resistor Analyzer</h1>
                             <p className="mt-1 text-sm text-slate-600">Upload an image or capture from camera, then send it directly to the AI route.</p>
                         </div>
 
-                        <div className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-sm font-semibold text-slate-700">
-                            {status}
-                        </div>
+
                     </div>
 
                     <div className="mt-5 grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-                        <div className="rounded-3xl border border-slate-200 bg-slate-900 p-3">
+                        <div className=" bg-slate-900 p-3">
                             {imagePreview ? (
                                 <img src={imagePreview} alt="Selected resistor" className="h-[360px] w-full rounded-2xl object-cover" />
                             ) : (
@@ -359,7 +357,7 @@ export default function AiScanPage() {
                             <canvas ref={canvasRef} className="hidden" />
                         </div>
 
-                        <div className="space-y-3 rounded-3xl border border-slate-200 bg-slate-50 p-4">
+                        <div className="space-y-3  p-4">
                             <div className="grid gap-2 sm:grid-cols-2">
                                 <button
                                     type="button"
@@ -376,7 +374,7 @@ export default function AiScanPage() {
                                 <button
                                     type="button"
                                     onClick={() => void captureFromCamera()}
-                                    className="rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-bold text-slate-900 transition hover:bg-slate-100"
+                                    className=" px-4 py-3 text-sm font-bold text-slate-900 transition hover:bg-slate-100"
                                 >
                                     Capture image
                                 </button>
@@ -385,13 +383,13 @@ export default function AiScanPage() {
                             <button
                                 type="button"
                                 onClick={() => fileInputRef.current?.click()}
-                                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-bold text-slate-900 transition hover:bg-slate-100"
+                                className="w-full  px-4 py-3 text-sm font-bold text-slate-900 transition hover:bg-slate-100"
                             >
                                 Upload from gallery
                             </button>
                             <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleUpload} />
 
-                            <div className="rounded-2xl border border-slate-200 bg-white p-3">
+                            <div className=" p-3">
                                 <p className="text-xs font-black uppercase tracking-[0.2em] text-slate-500">Status</p>
                                 <p className="mt-1 text-sm font-semibold text-slate-900">{loading ? "Sending image to AI..." : status}</p>
                                 {error ? <p className="mt-2 text-sm font-semibold text-red-600">{error}</p> : null}
@@ -399,9 +397,9 @@ export default function AiScanPage() {
                         </div>
                     </div>
 
-                    <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                    <div className="p-1">
                         <p className="text-xs font-black uppercase tracking-[0.2em] text-slate-500">AI Result</p>
-                        <div className="mt-3 grid gap-3 md:grid-cols-3">
+                        <div className="grid gap-1">
                             <CompactCard title="Value" value={result?.resistor_value || result?.resistor?.value_human || manualResult || "Waiting for analysis..."} />
                             <CompactCard title="Colors" value={(result?.detected_colors?.length ?? 0) > 0 ? result!.detected_colors!.join(" • ") : "No colors detected yet"} />
                             <CompactCard title="Source" value={result?.analysis_source || "-"} />
@@ -409,17 +407,17 @@ export default function AiScanPage() {
                     </div>
                 </section>
 
-                <aside className="rounded-3xl border border-slate-200 bg-white p-4 shadow-[0_18px_50px_rgba(15,23,42,0.12)] sm:p-6">
+                <aside className=" p-4">
                     <p className="text-xs font-black uppercase tracking-[0.25em] text-slate-500">Manual Correction</p>
                     <h2 className="mt-1 text-2xl font-black text-slate-950">Fix band colors and recalculate</h2>
-                    <p className="mt-1 text-sm text-slate-600">If Gemini or the crop is off, manually correct the band count and colors here.</p>
+                    <p className="mt-1 text-sm text-slate-600">If AI or the crop is off, manually correct the band count and colors here.</p>
 
-                    <label className="mt-4 block rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                    <label className="mt-4 block p-3">
                         <span className="mb-2 block text-xs font-black uppercase tracking-[0.2em] text-slate-500">Band count</span>
                         <select
                             value={manualBandCount}
                             onChange={(event) => updateManualBandCount(Number(event.target.value) as BandCount)}
-                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
+                            className="w-full  px-3 py-2 text-sm font-semibold text-slate-900"
                         >
                             <option value={3}>3 Band</option>
                             <option value={4}>4 Band</option>
@@ -430,7 +428,7 @@ export default function AiScanPage() {
 
                     <div className="mt-4 space-y-3">
                         {manualFields.map((field, index) => (
-                            <label key={field.label} className="block rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                            <label key={field.label} className="block p-3">
                                 <span className="mb-2 block text-xs font-black uppercase tracking-[0.2em] text-slate-500">{field.label}</span>
                                 <div className="flex items-center gap-3">
                                     <span
@@ -440,7 +438,8 @@ export default function AiScanPage() {
                                     <select
                                         value={manualColors[index]}
                                         onChange={(event) => updateManualColor(index, event.target.value)}
-                                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900"
+                                        className="w-full  px-3 py-2 text-sm font-semibold text-slate-900 rounded-full"
+                                        style={{ backgroundColor: field.options.find((option) => option.value === manualColors[index])?.swatch || "#ffffff" }}
                                     >
                                         {field.options.map((option) => (
                                             <option key={option.value} value={option.value}>

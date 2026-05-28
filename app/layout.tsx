@@ -53,7 +53,7 @@ export default function RootLayout({
             </div>
           </header>
 
-          <main>{children}</main>
+          <main className="bg-white">{children}</main>
         </div>
       </body>
     </html>

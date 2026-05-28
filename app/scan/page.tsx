@@ -152,7 +152,7 @@ function ColorSelect({
     const selected = options.find((option) => option.value === value);
 
     return (
-        <label className="block  bg-white p-3 shadow-sm">
+        <label className="block  p-3 shadow-sm">
             <span className="mb-2 block text-xs font-black uppercase tracking-[0.2em] text-slate-500">{label}</span>
             <div className="flex items-center gap-3">
                 <span
@@ -449,7 +449,7 @@ export default function ScanPage() {
     const displaySource = !isScanning && lastFrame ? lastFrame : "";
 
     return (
-        <main className="min-h-screen bg-[radial-gradient(circle_at_top,#ecfeff_0,#f8fafc_40%,#e0f2fe_100%)] p-4 sm:p-8">
+        <main className="min-h-screen p-4 sm:p-8">
             <div className="mx-auto grid w-full max-w-7xl gap-6 lg:grid-cols-[1.2fr_0.8fr]">
                 <section className="p-4 sm:p-6">
                     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
