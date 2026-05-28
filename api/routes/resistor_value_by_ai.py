@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 from flask import Blueprint, jsonify, request
 from ultralytics import YOLO
+from skimage import color
 
 bp = Blueprint("resistor_value_by_ai", __name__, url_prefix="/resistor-value-by-ai")
 
@@ -70,6 +71,28 @@ TEMPCO_VALUES = {
     "white": 1,
 }
 
+# Empirical BGR values for robust camera color mapping
+COLOR_BANDS = {
+    "BLACK": (45, 45, 45),
+    "BROWN": (65, 55, 75),
+    "RED": (55, 45, 110),
+    "ORANGE": (50, 100, 175),
+    "YELLOW": (55, 145, 170),
+    "GREEN": (70, 120, 60),
+    "BLUE": (150, 100, 50),
+    "VIOLET": (100, 65, 100),
+    "GREY": (140, 140, 140),
+    "WHITE": (220, 220, 220),
+    "GOLD": (90, 133, 156),
+    "SILVER": (140, 143, 105),
+}
+
+# Pre-compute true CIELAB space references for CIEDE2000 math
+_COLOR_BANDS_LAB = {}
+for name, bgr in COLOR_BANDS.items():
+    rgb = [bgr[2] / 255.0, bgr[1] / 255.0, bgr[0] / 255.0]
+    _COLOR_BANDS_LAB[name] = color.rgb2lab([[rgb]])[0][0]
+
 
 def project_root() -> Path:
     return Path(__file__).resolve().parents[2]
@@ -99,12 +122,19 @@ def _normalize_color(color):
 def _normalize_color_list(color_bands):
     if not isinstance(color_bands, list):
         raise ValueError("color_bands must be a list.")
-    return [_normalize_color(color) for color in color_bands]
+    return [
+        _normalize_color(color) for color in color_bands if color.upper() != "UNKNOWN"
+    ]
 
 
 def _calculate_value(color_bands):
+    color_bands = _normalize_color_list(color_bands)
     if len(color_bands) not in (3, 4, 5, 6):
-        raise ValueError("A resistor must have between 3 and 6 bands.")
+        raise ValueError("A resistor must have between 3 and 6 recognizable bands.")
+
+    # Direction check fallback in case reading happened backwards
+    if color_bands[0] in ["gold", "silver"]:
+        color_bands.reverse()
 
     if len(color_bands) in (3, 4):
         first_digits = color_bands[:2]
@@ -115,20 +145,19 @@ def _calculate_value(color_bands):
         multiplier_color = color_bands[3]
         tolerance_color = color_bands[4]
 
-    if any(color not in DIGIT_VALUES for color in first_digits):
+    if any(c not in DIGIT_VALUES for c in first_digits):
         raise ValueError("Invalid significant digit color.")
 
     if multiplier_color not in MULTIPLIER_VALUES:
         raise ValueError("Invalid multiplier color.")
 
-    significant = int("".join(str(DIGIT_VALUES[color]) for color in first_digits))
+    significant = int("".join(str(DIGIT_VALUES[c]) for c in first_digits))
     value_ohm = significant * MULTIPLIER_VALUES[multiplier_color]
 
-    tolerance_percent = (
-        20.0 if len(color_bands) == 3 else TOLERANCE_VALUES.get(tolerance_color)
-    )
-    if tolerance_percent is None:
-        raise ValueError("Invalid tolerance color.")
+    if len(color_bands) == 3:
+        tolerance_percent = 20.0
+    else:
+        tolerance_percent = TOLERANCE_VALUES.get(tolerance_color, 20.0)
 
     result = {
         "value_ohm": value_ohm,
@@ -198,51 +227,67 @@ def decode_image(payload):
     return frame
 
 
-def preprocess_crop(crop):
-    if crop is None or crop.size == 0:
-        return crop
+def enhance_frame_for_detection(frame):
+    if frame is None or frame.size == 0:
+        return frame
 
-    mean_bgr = np.mean(crop.reshape(-1, 3), axis=0)
-    mean_gray = float(np.mean(mean_bgr)) if mean_bgr.size == 3 else 1.0
-    scale = mean_gray / (mean_bgr + 1e-6)
-    balanced = np.clip(crop * scale, 0, 255).astype(np.uint8)
-    denoised = cv2.bilateralFilter(balanced, d=7, sigmaColor=60, sigmaSpace=60)
-
+    denoised = cv2.bilateralFilter(frame, d=5, sigmaColor=35, sigmaSpace=35)
     lab = cv2.cvtColor(denoised, cv2.COLOR_BGR2LAB)
     l, a, b = cv2.split(lab)
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
     l = clahe.apply(l)
-    enhanced = cv2.cvtColor(cv2.merge((l, a, b)), cv2.COLOR_LAB2BGR)
-
-    return enhanced
+    return cv2.cvtColor(cv2.merge((l, a, b)), cv2.COLOR_LAB2BGR)
 
 
-def extract_band_color(band_img, ref_labs):
-    if band_img is None or band_img.size == 0:
-        return "UNKNOWN", float("inf")
+def preprocess_crop(img):
+    """Clean DSP Pipeline: Avoids destructive CLAHE to preserve true color mappings."""
+    if img is None or img.size == 0:
+        return img
+    return cv2.bilateralFilter(img, d=5, sigmaColor=35, sigmaSpace=35)
 
-    h, w = band_img.shape[:2]
-    y1, y2 = int(h * 0.2), int(h * 0.8)
-    x1, x2 = int(w * 0.2), int(w * 0.8)
-    core = band_img[y1:y2, x1:x2] if y2 > y1 and x2 > x1 else band_img
 
-    lab = cv2.cvtColor(core, cv2.COLOR_BGR2LAB)
-    median_lab = np.median(lab.reshape(-1, 3), axis=0)
+def extract_true_band_color(band_img, body_color_bgr):
+    """Isolates the band pigment from the background body bleed using K-Means (k=2)."""
+    pixels = np.float32(band_img.reshape((-1, 3)))
+    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 0.2)
 
-    best_color = "UNKNOWN"
+    _, labels, centers = cv2.kmeans(
+        pixels, 2, None, criteria, 3, cv2.KMEANS_RANDOM_CENTERS
+    )
+
+    dist_0 = np.linalg.norm(centers[0] - body_color_bgr)
+    dist_1 = np.linalg.norm(centers[1] - body_color_bgr)
+
+    # Return the cluster that is furthest from the body background color
+    if dist_0 > dist_1:
+        return centers[0]
+    return centers[1]
+
+
+def match_color(bgr_value):
+    """Uses industry-standard CIEDE2000 math for accurate human eye perception."""
+    rgb = [bgr_value[2] / 255.0, bgr_value[1] / 255.0, bgr_value[0] / 255.0]
+    meas_lab = color.rgb2lab([[rgb]])[0][0]
+
     min_diff = float("inf")
-    for color_name, ref_lab in ref_labs.items():
-        diff = float(np.linalg.norm(median_lab - ref_lab))
+    best_color = "UNKNOWN"
+
+    for color_name, ref_lab in _COLOR_BANDS_LAB.items():
+        diff = color.deltaE_ciede2000(meas_lab, ref_lab)
         if diff < min_diff:
             min_diff = diff
             best_color = color_name
 
-    return best_color, min_diff
+    if min_diff > 18.0:
+        return "UNKNOWN"
+
+    return best_color
 
 
 def crop_resistor(frame):
     cropper = load_cropper_model()
-    crop_results = cropper.predict(frame, device="mps", conf=0.5, verbose=False)
+    detect_frame = enhance_frame_for_detection(frame)
+    crop_results = cropper.predict(detect_frame, device="mps", conf=0.5, verbose=False)
     crop_boxes = crop_results[0].boxes.xyxy.cpu().numpy()
 
     if len(crop_boxes) == 0:
@@ -260,8 +305,19 @@ def crop_resistor(frame):
 
 
 def build_annotated_crop(crop):
+    """Processes local YOLO bounds and exact math for the AI fallback mechanism."""
     band_model = load_band_model()
     enhanced_crop = preprocess_crop(crop)
+
+    # 1. Isolate the dominant body background color
+    body_pixels = np.float32(enhanced_crop.reshape((-1, 3)))
+    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 0.2)
+    _, labels, centers = cv2.kmeans(
+        body_pixels, 3, None, criteria, 5, cv2.KMEANS_RANDOM_CENTERS
+    )
+    dominant_body_color = centers[np.argmax(np.bincount(labels.flatten()))]
+
+    # 2. Extract spatial bands via local YOLO
     band_results = band_model.predict(
         enhanced_crop, device="mps", conf=0.25, verbose=False
     )
@@ -276,26 +332,7 @@ def build_annotated_crop(crop):
     detected_colors = []
     annotated = crop.copy()
 
-    ref_labs = {}
-    for color_name, ref_bgr in {
-        "BLACK": (45, 45, 45),
-        "BROWN": (65, 55, 75),
-        "RED": (55, 45, 110),
-        "ORANGE": (50, 100, 175),
-        "YELLOW": (55, 145, 170),
-        "GREEN": (70, 120, 60),
-        "BLUE": (150, 100, 50),
-        "VIOLET": (100, 65, 100),
-        "GREY": (140, 140, 140),
-        "WHITE": (220, 220, 220),
-        "GOLD": (90, 133, 156),
-        "SILVER": (140, 143, 105),
-    }.items():
-        ref_arr = np.uint8([[list(ref_bgr)]])
-        ref_labs[color_name] = cv2.cvtColor(ref_arr, cv2.COLOR_BGR2LAB)[0, 0].astype(
-            np.float32
-        )
-
+    # 3. Process math and annotate
     for index, band in enumerate(bands):
         bx1, by1, bx2, by2 = band["box"]
         by1, by2 = max(0, by1), min(enhanced_crop.shape[0], by2)
@@ -305,20 +342,30 @@ def build_annotated_crop(crop):
         if band_img.size == 0:
             continue
 
-        best_color, min_diff = extract_band_color(band_img, ref_labs)
-        if min_diff <= 45.0:
+        true_color_bgr = extract_true_band_color(band_img, dominant_body_color)
+        best_color = match_color(true_color_bgr)
+
+        if best_color != "UNKNOWN":
             detected_colors.append(best_color.lower())
 
         cv2.rectangle(annotated, (bx1, by1), (bx2, by2), (34, 197, 94), 2)
         cv2.putText(
             annotated,
-            f"{index + 1}:{best_color}",
+            f"{index + 1}:{best_color.lower()}",
             (bx1, max(18, by1 - 8)),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.45,
             (34, 197, 94),
-            1,
+            2,
         )
+
+    # 4. Spatial gap correction for reverse-read resistors
+    if len(bands) >= 3:
+        gap_left = bands[1]["center_x"] - bands[0]["center_x"]
+        gap_right = bands[-1]["center_x"] - bands[-2]["center_x"]
+
+        if gap_left > gap_right * 1.5:
+            detected_colors.reverse()
 
     return annotated, detected_colors
 
@@ -408,7 +455,7 @@ def build_local_result(detected_colors):
         return {
             "status": "scanning",
             "analysis_source": "local-fallback",
-            "message": "Detecting color bands...",
+            "message": "Not enough color bands detected locally.",
             "detected_colors": detected_colors,
         }
 
@@ -435,6 +482,7 @@ def build_local_result(detected_colors):
 def resistor_value_by_ai():
     data = request.get_json(silent=True) or {}
     image_payload = data.get("image") or data.get("frame") or data.get("image_base64")
+    use_ai = bool(data.get("use_ai"))
 
     try:
         frame = decode_image(image_payload)
@@ -447,40 +495,54 @@ def resistor_value_by_ai():
                 400,
             )
 
+        # Pre-process math locally as a baseline and annotation provider
         annotated_crop, detected_colors = build_annotated_crop(crop)
 
-        try:
-            gemini_result = call_gemini(crop, detected_colors)
-            print(gemini_result)  # Log Gemini's response for debugging.
-            if not isinstance(gemini_result, dict):
-                raise ValueError("Gemini response was not a JSON object.")
+        if use_ai:
+            try:
+                gemini_result = call_gemini(crop, detected_colors)
+                print("Gemini Response:", gemini_result)
 
-            if "resistor_value" not in gemini_result and len(detected_colors) >= 3:
-                fallback = _calculate_value(detected_colors[:6])
-                gemini_result["resistor_value"] = (
-                    f"{fallback['value_human']} ±{fallback['tolerance_percent']}%"
-                )
-                gemini_result.setdefault("band_count", len(detected_colors[:6]))
-                gemini_result.setdefault(
-                    "tolerance_percent", fallback["tolerance_percent"]
+                if not isinstance(gemini_result, dict):
+                    raise ValueError("Gemini response was not a JSON object.")
+
+                if "resistor_value" not in gemini_result and len(detected_colors) >= 3:
+                    fallback = _calculate_value(detected_colors[:6])
+                    gemini_result["resistor_value"] = (
+                        f"{fallback['value_human']} ±{fallback['tolerance_percent']}%"
+                    )
+                    gemini_result.setdefault("band_count", len(detected_colors[:6]))
+                    gemini_result.setdefault(
+                        "tolerance_percent", fallback["tolerance_percent"]
+                    )
+
+                gemini_result.setdefault("detected_colors", detected_colors)
+                gemini_result.setdefault("analysis_source", "gemini")
+                gemini_result.setdefault("status", "ok")
+                gemini_result["crop_box"] = crop_box
+                gemini_result["cropped_image_base64"] = encode_image(crop)
+                gemini_result["annotated_image_base64"] = encode_image(annotated_crop)
+                return jsonify(gemini_result)
+
+            except Exception as exc:
+                # FALLBACK TRIGGER: If Gemini fails in any way, immediately compute the Math + YOLO local fallback
+                print(
+                    f"Gemini AI failed, engaging local fallback pipeline. Error: {exc}"
                 )
 
-            gemini_result.setdefault("detected_colors", detected_colors)
-            gemini_result.setdefault("analysis_source", "gemini")
-            gemini_result.setdefault("status", "ok")
-            gemini_result["crop_box"] = crop_box
-            gemini_result["cropped_image_base64"] = encode_image(crop)
-            gemini_result["annotated_image_base64"] = encode_image(annotated_crop)
-            return jsonify(gemini_result)
-        except Exception as exc:
-            print(
-                f"Error occurred while processing Gemini result: {exc}"
-            )  # Log the error for debugging.
-            fallback = build_local_result(detected_colors)
-            fallback["crop_box"] = crop_box
-            fallback["cropped_image_base64"] = encode_image(crop)
-            fallback["annotated_image_base64"] = encode_image(annotated_crop)
-            return jsonify(fallback)
+                fallback = build_local_result(detected_colors)
+                fallback["crop_box"] = crop_box
+                fallback["cropped_image_base64"] = encode_image(crop)
+                fallback["annotated_image_base64"] = encode_image(annotated_crop)
+                return jsonify(fallback)
+
+        local_result = build_local_result(detected_colors)
+        local_result["analysis_source"] = "local"
+        local_result["crop_box"] = crop_box
+        local_result["cropped_image_base64"] = encode_image(crop)
+        local_result["annotated_image_base64"] = encode_image(annotated_crop)
+        return jsonify(local_result)
+
     except FileNotFoundError as exc:
         return jsonify({"status": "error", "error": str(exc)}), 500
     except ValueError as exc:

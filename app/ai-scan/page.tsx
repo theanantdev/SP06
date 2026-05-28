@@ -125,6 +125,11 @@ function getDefaultBands(bandCount: BandCount) {
     return bandCount === 3 ? ["brown", "black", "red"] : bandCount === 4 ? ["yellow", "violet", "red", "gold"] : bandCount === 5 ? ["brown", "black", "black", "red", "gold"] : ["brown", "black", "black", "red", "gold", "brown"];
 }
 
+function mergeManualColors(bandCount: BandCount, current: string[]) {
+    const defaults = getDefaultBands(bandCount);
+    return Array.from({ length: bandCount }, (_, index) => current[index] ?? defaults[index]);
+}
+
 function getFieldsForManual(bandCount: BandCount) {
     return buildBandFields(bandCount);
 }
@@ -207,16 +212,16 @@ export default function AiScanPage() {
         };
     }, [cameraOn]);
 
-    const sendImageToApi = async (image: string) => {
+    const sendImageToApi = async (image: string, useAi = false) => {
         setLoading(true);
         setError("");
-        setStatus("Analyzing image...");
+        setStatus(useAi ? "Enhancing with AI..." : "Analyzing locally...");
 
         try {
             const response = await fetch(aiEndpoint, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ image }),
+                body: JSON.stringify({ image, use_ai: useAi }),
             });
 
             const data = (await response.json()) as AiResponse;
@@ -269,7 +274,7 @@ export default function AiScanPage() {
         const image = canvas.toDataURL("image/jpeg", 0.9);
         setImagePreview(image);
         setCameraOn(false);
-        await sendImageToApi(image);
+        await sendImageToApi(image, false);
     };
 
     const handleUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -281,14 +286,24 @@ export default function AiScanPage() {
             const image = String(reader.result ?? "");
             setImagePreview(image);
             setCameraOn(false);
-            await sendImageToApi(image);
+            await sendImageToApi(image, false);
         };
         reader.readAsDataURL(file);
     };
 
+    const enhanceWithAi = async () => {
+        if (!imagePreview) {
+            setError("Capture or upload an image before using AI enhancement.");
+            return;
+        }
+        await sendImageToApi(imagePreview, true);
+    };
+
     const updateManualBandCount = (bandCount: BandCount) => {
         setManualBandCount(bandCount);
-        setManualColors(getDefaultBands(bandCount));
+        setManualColors((prev) => mergeManualColors(bandCount, prev));
+        setManualResult("");
+        setManualError("");
     };
 
     const updateManualColor = (index: number, value: string) => {
@@ -379,6 +394,14 @@ export default function AiScanPage() {
                                     Capture image
                                 </button>
                             </div>
+
+                            <button
+                                type="button"
+                                onClick={() => void enhanceWithAi()}
+                                className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm font-bold text-slate-900 transition hover:bg-slate-100"
+                            >
+                                Enhance result with AI
+                            </button>
 
                             <button
                                 type="button"
