@@ -87,6 +87,40 @@ def match_color(bgr_value):
     return best_color
 
 
+def preprocess_crop(crop):
+    if crop is None or crop.size == 0:
+        return crop
+    mean_bgr = np.mean(crop.reshape(-1, 3), axis=0)
+    mean_gray = float(np.mean(mean_bgr)) if mean_bgr.size == 3 else 1.0
+    scale = mean_gray / (mean_bgr + 1e-6)
+    balanced = np.clip(crop * scale, 0, 255).astype(np.uint8)
+    denoised = cv2.bilateralFilter(balanced, d=7, sigmaColor=60, sigmaSpace=60)
+
+    lab = cv2.cvtColor(denoised, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    l = clahe.apply(l)
+    enhanced = cv2.cvtColor(cv2.merge((l, a, b)), cv2.COLOR_LAB2BGR)
+
+    return enhanced
+
+
+def extract_band_color(band_img):
+    if band_img is None or band_img.size == 0:
+        return "UNKNOWN"
+    h, w = band_img.shape[:2]
+    y1, y2 = int(h * 0.2), int(h * 0.8)
+    x1, x2 = int(w * 0.2), int(w * 0.8)
+    core = band_img[y1:y2, x1:x2] if y2 > y1 and x2 > x1 else band_img
+    lab = cv2.cvtColor(core, cv2.COLOR_BGR2LAB)
+    median_lab = np.median(lab.reshape(-1, 3), axis=0)
+    median_bgr = cv2.cvtColor(
+        np.uint8([[np.clip(median_lab, 0, 255)]]), cv2.COLOR_LAB2BGR
+    )[0, 0]
+
+    return match_color(median_bgr)
+
+
 def calculate_resistance(colors):
     if not colors:
         return "???"
@@ -207,9 +241,7 @@ def detect_resistor(frame):
             "detected_colors": [],
         }
 
-    enhanced_crop = cv2.bilateralFilter(
-        resistor_crop, d=5, sigmaColor=45, sigmaSpace=45
-    )
+    enhanced_crop = preprocess_crop(resistor_crop)
     band_results = band_model.predict(
         enhanced_crop, device="mps", conf=0.25, verbose=False
     )
@@ -230,8 +262,7 @@ def detect_resistor(frame):
         band_img = enhanced_crop[by1:by2, bx1:bx2]
 
         if band_img.size > 0:
-            median_color_bgr = np.median(band_img.reshape(-1, 3), axis=0)
-            detected_colors.append(match_color(median_color_bgr))
+            detected_colors.append(extract_band_color(band_img))
 
     if len(detected_colors) < 3:
         return {
