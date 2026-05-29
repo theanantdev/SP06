@@ -258,7 +258,6 @@ def extract_true_band_color(band_img, body_color_bgr):
     dist_0 = np.linalg.norm(centers[0] - body_color_bgr)
     dist_1 = np.linalg.norm(centers[1] - body_color_bgr)
 
-    # Return the cluster that is furthest from the body background color
     if dist_0 > dist_1:
         return centers[0]
     return centers[1]
@@ -308,8 +307,6 @@ def build_annotated_crop(crop):
     """Processes local YOLO bounds and exact math for the AI fallback mechanism."""
     band_model = load_band_model()
     enhanced_crop = preprocess_crop(crop)
-
-    # 1. Isolate the dominant body background color
     body_pixels = np.float32(enhanced_crop.reshape((-1, 3)))
     criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 0.2)
     _, labels, centers = cv2.kmeans(
@@ -317,7 +314,6 @@ def build_annotated_crop(crop):
     )
     dominant_body_color = centers[np.argmax(np.bincount(labels.flatten()))]
 
-    # 2. Extract spatial bands via local YOLO
     band_results = band_model.predict(
         enhanced_crop, device="mps", conf=0.25, verbose=False
     )
@@ -331,8 +327,6 @@ def build_annotated_crop(crop):
     bands = sorted(bands, key=lambda band: band["center_x"])
     detected_colors = []
     annotated = crop.copy()
-
-    # 3. Process math and annotate
     for index, band in enumerate(bands):
         bx1, by1, bx2, by2 = band["box"]
         by1, by2 = max(0, by1), min(enhanced_crop.shape[0], by2)
@@ -359,7 +353,6 @@ def build_annotated_crop(crop):
             2,
         )
 
-    # 4. Spatial gap correction for reverse-read resistors
     if len(bands) >= 3:
         gap_left = bands[1]["center_x"] - bands[0]["center_x"]
         gap_right = bands[-1]["center_x"] - bands[-2]["center_x"]
@@ -495,7 +488,6 @@ def resistor_value_by_ai():
                 400,
             )
 
-        # Pre-process math locally as a baseline and annotation provider
         annotated_crop, detected_colors = build_annotated_crop(crop)
 
         if use_ai:
@@ -525,7 +517,6 @@ def resistor_value_by_ai():
                 return jsonify(gemini_result)
 
             except Exception as exc:
-                # FALLBACK TRIGGER: If Gemini fails in any way, immediately compute the Math + YOLO local fallback
                 print(
                     f"Gemini AI failed, engaging local fallback pipeline. Error: {exc}"
                 )
